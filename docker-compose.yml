@@ -1,0 +1,174 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: noteflow-postgres
+    env_file:
+      - .env
+    volumes:
+      - noteflow-postgres-data:/var/lib/postgresql
+    ports:
+      - "5438:5432"
+    networks:
+      - database-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.12-alpine
+    container_name: noteflow-redis
+    ports:
+      - "6384:6379"
+    volumes:
+      - noteflow-redis-data:/data
+    networks:
+      - database-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    
+  clickhouse:
+    image: clickhouse:26.3.77
+    container_name: noteflow-clickhouse
+    env_file:
+      - .env
+    volumes:
+      - noteflow-clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    networks:
+      - backend-network
+      - database-network
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - clickhouse-client --user "$$CLICKHOUSE_USER" --password "$$CLICKHOUSE_PASSWORD" --query 'SELECT 1'
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    
+  kafka:
+    image: apache/kafka:3.9.3-rc1
+    container_name: noteflow-kafka
+    hostname: kafka
+    env_file:
+      - .env
+    ports:
+      - "9094:9094"
+    volumes:
+      - noteflow-kafka-data:/var/lib/kafka/data
+    networks:
+      - kafka-network
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    image: noteflow-backend
+    container_name: noteflow-backend
+    env_file:
+      - .env
+    ports:
+      - "8084:8000"
+    networks:
+      - frontend-network
+      - backend-network
+      - database-network
+      - kafka-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    container_name: noteflow-worker
+    command: ["python", "-m", "app.worker"]
+    env_file:
+      - .env
+    networks:
+      - backend-network
+      - database-network
+      - kafka-network
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    image: noteflow-frontend
+    container_name: noteflow-fronend  
+    ports:
+      - "8083:8080"
+    networks:
+      - frontend-network
+      - backend-network
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  frontend-network:
+    driver: bridge
+  backend-network:
+    driver: bridge
+  database-network:
+    driver: bridge
+  kafka-network:
+    driver: bridge
+
+volumes:
+  noteflow-postgres-data:
+    external: true
+    name: noteflow-postgres18-data
+  noteflow-redis-data:
+    external: true
+    name: noteflow_noteflow-redis-data
+  noteflow-kafka-data:
+    external: true
+    name: noteflow_noteflow-kafka-data
+  noteflow-clickhouse-data:
+    external: true
+    name: noteflow-clickhouse-data

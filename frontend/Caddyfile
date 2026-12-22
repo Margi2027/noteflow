@@ -1,0 +1,24 @@
+{
+	# No admin API, no automatic HTTPS (TLS ends at the ingress / host),
+	# and nothing written to disk, so it runs as any non-root user.
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	encode gzip
+
+	# FastAPI: API, health check, Swagger UI and OpenAPI schema.
+	@backend path /api /api/* /health /docs /docs/* /openapi.json
+	handle @backend {
+		reverse_proxy {$BACKEND_URL:backend:8000}
+	}
+
+	# React app: real files first, otherwise index.html (client-side routes).
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

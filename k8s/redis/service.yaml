@@ -1,0 +1,36 @@
+# Client Service: backend and worker connect to redis:6379 (password required).
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/part-of: noteflow
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis
+---
+# Headless Service for the StatefulSet's stable pod DNS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/part-of: noteflow
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

@@ -1,0 +1,20 @@
+# The bulk-import queue used by the backend (producer) and worker (consumer
+# group "noteflow-import-workers"). Managed by Strimzi's Topic Operator:
+# edit this file and re-apply to change partitions or retention.
+#
+# 3 partitions = up to 3 worker replicas can consume in parallel.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: noteflow-imports             # Kubernetes name (no dots allowed)
+  namespace: noteflow
+  labels:
+    strimzi.io/cluster: noteflow
+spec:
+  topicName: noteflow.imports        # real Kafka topic name the app uses
+  partitions: 3
+  replicas: 3                        # one copy on each Kafka node
+  config:
+    min.insync.replicas: 2           # a write needs 2 copies: survives 1 node loss
+    retention.ms: 604800000          # 7 days
+    max.message.bytes: 10485760      # 10 MiB (one message = one import job)

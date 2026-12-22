@@ -1,0 +1,158 @@
+# Kafka managed by the Strimzi operator (Strimzi 1.4, API kafka.strimzi.io/v1).
+
+# Strimzi creates and runs the Kafka pods, Services, config and certificates
+# from the resources below, and handles restarts, rolling updates and Kafka
+# version upgrades.
+
+# The operator must be installed BEFORE these resources are applied
+# (it provides the Kafka/KafkaNodePool/KafkaTopic/KafkaUser CRDs):
+#
+#   helm repo add strimzi https://strimzi.io/charts/ && helm repo update
+#   helm install strimzi strimzi/strimzi-kafka-operator --version 1.4.0 \
+#     --namespace strimzi --create-namespace \
+#     --set watchNamespaces="{noteflow}"
+#
+#   kubectl apply -f k8s/namespace.yaml        # namespace must exist first
+#   kubectl apply -f k8s/kafka/
+#   kubectl -n noteflow wait kafka/noteflow --for=condition=Ready --timeout=15m
+#
+# The app connects to the bootstrap Service Strimzi creates:
+#   noteflow-kafka-bootstrap:9092   (KAFKA_BOOTSTRAP in configmap.yaml)
+# and logs in as the KafkaUser in user.yaml (SCRAM-SHA-512).
+#
+# Topology: 3 nodes, each both KRaft controller and broker. Replication 3 with
+# min.insync.replicas 2, so the cluster keeps working if any one node fails.
+# For larger clusters split into separate controller and broker pools.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: noteflow
+  labels:
+    strimzi.io/cluster: noteflow     # links this pool to the Kafka below
+spec:
+  replicas: 3
+  roles:
+    - controller
+    - broker
+  resources:
+    requests: { cpu: 250m, memory: 1536Mi }
+    limits: { memory: 1536Mi }       # heap + page cache headroom; no CPU limit
+  jvmOptions:
+    -Xms: 768m
+    -Xmx: 768m
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 20Gi
+        deleteClaim: false           # keep data PVCs if the cluster is deleted
+        kraftMetadata: shared
+  # Pods made by Strimzi must also pass the namespace's "restricted" policy.
+  template:
+    pod:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+    kafkaContainer:
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: noteflow
+  namespace: noteflow
+spec:
+  kafka:
+    version: 4.4.0
+    metadataVersion: 4.4-IV2
+    listeners:
+      # In-cluster listener for the app: SCRAM-SHA-512 logins. Only backend
+      # and worker pods may connect (Strimzi turns networkPolicyPeers into a
+      # NetworkPolicy).
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+        authentication:
+          type: scram-sha-512
+        networkPolicyPeers:
+          - podSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values: ["backend", "worker"]
+      # TLS + SCRAM listener for clients that need encryption in transit
+      # (KAFKA_SECURITY_PROTOCOL=SASL_SSL plus the cluster CA certificate).
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: scram-sha-512
+    # ACLs from KafkaUser resources are enforced.
+    authorization:
+      type: simple
+    config:
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      # Topics are declared as KafkaTopic resources (topic.yaml), never
+      # created implicitly by clients.
+      auto.create.topics.enable: false
+    template:
+      # Allow only one Kafka pod down at a time during drains/upgrades.
+      podDisruptionBudget:
+        maxUnavailable: 1
+      pod:
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+        # Prefer different nodes for the 3 Kafka pods.
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                strimzi.io/name: noteflow-kafka
+      kafkaContainer:
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: ["ALL"] }
+  entityOperator:
+    # Topic Operator: KafkaTopic resources -> real topics.
+    topicOperator:
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 512Mi }
+    # User Operator: KafkaUser resources -> SCRAM users, ACLs and Secrets.
+    userOperator:
+      resources:
+        requests: { cpu: 100m, memory: 256Mi }
+        limits: { memory: 512Mi }
+    template:
+      pod:
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile:
+            type: RuntimeDefault
+      topicOperatorContainer:
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: ["ALL"] }
+      userOperatorContainer:
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: ["ALL"] }

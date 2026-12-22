@@ -1,0 +1,32 @@
+# Application identity for Kafka. Strimzi's User Operator creates the SCRAM
+# user and generates its password into the Secret "noteflow-app" (key:
+# password), which backend and worker read as KAFKA_SASL_PASSWORD.
+# ACLs allow only what the app does: produce/consume one topic, one group.
+#
+# Rotate the password: kubectl -n noteflow delete secret noteflow-app
+# (Strimzi recreates it), then restart backend and worker.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: noteflow-app
+  namespace: noteflow
+  labels:
+    strimzi.io/cluster: noteflow
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: noteflow.imports
+          patternType: literal
+        operations: [Describe, Read, Write]
+        host: "*"
+      - resource:
+          type: group
+          name: noteflow-import-workers
+          patternType: literal
+        operations: [Read]
+        host: "*"

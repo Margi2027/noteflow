@@ -1,0 +1,90 @@
+# Nightly logical backup of PostgreSQL into its own volume, keeping 7 days.
+# Copy the dumps off the cluster (object storage) for real disaster recovery.
+#
+# Run one now:   kubectl -n noteflow create job --from=cronjob/postgres-backup backup-now
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: postgres-backup
+    app.kubernetes.io/part-of: noteflow
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: postgres-backup
+    app.kubernetes.io/part-of: noteflow
+spec:
+  schedule: "30 2 * * *"            # 02:30 UTC every day
+  timeZone: "Etc/UTC"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup
+            app.kubernetes.io/part-of: noteflow
+        spec:
+          restartPolicy: OnFailure     # Job pods: retry the container in place
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-dump
+              image: postgres:18-alpine
+              imagePullPolicy: IfNotPresent
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu -o pipefail
+                  file="/backups/noteflow-$(date +%Y%m%d-%H%M%S).sql.gz"
+                  pg_dump -h "$POSTGRES_HOST" -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner | gzip > "$file.tmp"
+                  mv "$file.tmp" "$file"
+                  find /backups -name 'noteflow-*.sql.gz' -mtime +7 -delete
+                  echo "backup written: $file"; ls -lh /backups
+              env:
+                - name: POSTGRES_HOST
+                  valueFrom: { configMapKeyRef: { name: noteflow-config, key: POSTGRES_HOST } }
+                - name: POSTGRES_DB
+                  valueFrom: { configMapKeyRef: { name: noteflow-config, key: POSTGRES_DB } }
+                - name: POSTGRES_USER
+                  valueFrom: { configMapKeyRef: { name: noteflow-config, key: POSTGRES_USER } }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: noteflow-secrets, key: POSTGRES_PASSWORD } }
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: postgres-backups

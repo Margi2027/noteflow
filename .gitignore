@@ -1,0 +1,23 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+k8s/secrets.yaml
+
+# Database dumps
+backups/
+*.sql
+*.sql.gz
+
+# Dependencies / build output
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store

@@ -1,0 +1,66 @@
+# Public entry point through the Caddy ingress controller (IngressClass
+# "caddy", installed in namespace caddy-system; see KUBERNETES.md step 9).
+#
+# Routing: API paths go straight to the backend, everything else to the SPA.
+#
+# TLS: there is deliberately NO spec.tls section. With Caddy ingress
+# controller v0.2.x, every host listed under spec.tls is excluded from Caddy's
+# automatic HTTPS, and a secretName certificate is only picked up after a later
+# config change (so HTTPS breaks after each Caddy restart). Without spec.tls,
+# Caddy manages the certificate itself and redirects HTTP to HTTPS:
+#   - noteflow.localhost: issued by Caddy's own local CA (the browser warns
+#     until you trust that CA, see KUBERNETES.md step 9).
+#   - Real domain: set your host below and the controller's ACME email; Caddy
+#     obtains and renews a Let's Encrypt certificate (DNS must point at the
+#     Caddy LoadBalancer).
+#
+# Ports are numbers, not names: the Caddy controller does not resolve named
+# Service ports (it would dial port 0).
+#
+# Using another controller instead (e.g. Traefik): change ingressClassName;
+# the rules stay the same.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: noteflow
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: noteflow
+    app.kubernetes.io/part-of: noteflow
+spec:
+  ingressClassName: caddy
+  rules:
+    - host: noteflow.localhost
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port: { number: 8000 }
+          - path: /health
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port: { number: 8000 }
+          # Swagger UI. Remove these two paths to hide the API docs publicly.
+          - path: /docs
+            pathType: Prefix
+            backend:
+              service:
+                name: backend
+                port: { number: 8000 }
+          - path: /openapi.json
+            pathType: Exact
+            backend:
+              service:
+                name: backend
+                port: { number: 8000 }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port: { number: 80 }

@@ -1,0 +1,33 @@
+# Non-secret configuration shared by backend and worker (loaded with envFrom).
+# Passwords live in secrets.yaml (noteflow-secrets) and, for Kafka, in the
+# Secret "noteflow-app" that Strimzi generates.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: noteflow-config
+  namespace: noteflow
+data:
+  # PostgreSQL (DATABASE_URL is assembled in the Deployments)
+  POSTGRES_DB: "noteflow"
+  POSTGRES_USER: "noteflow"
+  POSTGRES_HOST: "postgres"
+
+  # Redis (REDIS_URL is assembled in the Deployments, with the password)
+  REDIS_HOST: "redis"
+
+  # Kafka (Strimzi). Bootstrap Service = <cluster-name>-kafka-bootstrap.
+  KAFKA_BOOTSTRAP: "noteflow-kafka-bootstrap:9092"
+  KAFKA_SECURITY_PROTOCOL: "SASL_PLAINTEXT"
+  KAFKA_SASL_MECHANISM: "SCRAM-SHA-512"
+  KAFKA_SASL_USERNAME: "noteflow-app"   # = KafkaUser name in kafka/user.yaml
+
+  # ClickHouse
+  CLICKHOUSE_HOST: "clickhouse"
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_DB: "notes_analytics"
+  CLICKHOUSE_USER: "analytics_user"
+
+  # Application
+  ADMIN_USERNAME: "admin"
+  SEED_DUMMY_DATA: "false"              # never seed demo data in production
+  WORKER_HEARTBEAT_FILE: "/tmp/worker-heartbeat"

@@ -1,0 +1,44 @@
+# Namespace for the whole application.
+# Every pod must meet the "restricted" Pod Security Standard: non-root, no
+# privilege escalation, all capabilities dropped, seccomp RuntimeDefault.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: noteflow
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Defaults for any container that does not declare resources (every
+# manifest here does; this is a safety net, e.g. for operator-made pods).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-container-resources
+  namespace: noteflow
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      default:
+        memory: 512Mi
+      max:
+        memory: 4Gi
+---
+# Upper bound for the namespace, so a bad rollout or HPA cannot consume
+# the whole cluster. Sized for the max replica counts in this folder.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: noteflow-quota
+  namespace: noteflow
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    persistentvolumeclaims: "20"
+    requests.storage: 200Gi

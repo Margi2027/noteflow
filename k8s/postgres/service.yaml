@@ -1,0 +1,37 @@
+# Client Service: backend, worker and the backup job connect to postgres:5432.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/part-of: noteflow
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+# Headless Service required by the StatefulSet for stable pod DNS
+# (postgres-0.postgres-headless.noteflow.svc.cluster.local).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-headless
+  namespace: noteflow
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/part-of: noteflow
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
