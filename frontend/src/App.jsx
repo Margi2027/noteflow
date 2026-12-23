@@ -20,6 +20,95 @@ const API = "/api";
 const colors = ["#8b5cf6", "#06b6d4", "#f59e0b", "#10b981", "#f97316", "#ec4899"];
 const gridStroke = "#eef0f5";
 const axisTick = { fill: "#9692a5", fontSize: 11 };
+// Room around the pie so the % labels drawn outside the slices are not clipped.
+const PIE_MARGIN = { top: 12, right: 12, bottom: 4, left: 12 };
+// With more slices than this, the gaps between slices are made thinner.
+const PIE_MANY_SLICES = 8;
+// Above this many slices the pie gets no % labels (they can't be laid out
+// readably); the list next to the pie shows every value instead.
+const PIE_LABEL_MAX_SLICES = 14;
+// Vertical space between two % labels on the same side of a pie.
+const PIE_LABEL_GAP = 15;
+
+// Middle angle of every slice, computed the way Recharts lays out a full pie
+// (start at 0 degrees, counter-clockwise, padding before each non-zero slice).
+function pieMidAngles(values, paddingAngle) {
+  const sum = values.reduce((total, v) => total + v, 0) || 1;
+  const nonZero = values.filter(v => v !== 0).length;
+  const realTotal = 360 - nonZero * paddingAngle;
+  const mids = [];
+  let end = 0;
+  values.forEach((v, i) => {
+    const start = i ? end + (v !== 0 ? paddingAngle : 0) : 0;
+    end = start + (v / sum) * realTotal;
+    mids.push((start + end) / 2);
+  });
+  return mids;
+}
+
+// Place one label per slice: left or right of the pie, as close as possible to
+// its slice, pushed apart vertically so labels never overlap.
+function layoutPieLabels(mids, cx, cy, radius) {
+  const top = 8;
+  const bottom = 2 * cy - 8;
+  const items = mids.map((angle, index) => {
+    const rad = (angle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = -Math.sin(rad);              // screen y grows downwards
+    return { index, right: cos >= 0, wanted: cy + (radius + 16) * sin };
+  });
+  const placed = [];
+  for (const right of [true, false]) {
+    const side = items.filter(item => item.right === right).sort((a, b) => a.wanted - b.wanted);
+    const gap = Math.min(PIE_LABEL_GAP, (bottom - top) / Math.max(side.length - 1, 1));
+    side.forEach((item, k) => { item.y = Math.max(item.wanted, k ? side[k - 1].y + gap : top); });
+    for (let k = side.length - 1; k >= 0; k--) {
+      side[k].y = Math.min(side[k].y, k < side.length - 1 ? side[k + 1].y - gap : bottom);
+    }
+    side.forEach(item => { item.fontSize = Math.max(9, Math.min(12, gap - 3)); placed[item.index] = item; });
+  }
+  return placed;
+}
+
+// Label renderer for a pie: every slice gets its %, with a thin line to the slice.
+function makePieLabel(values, paddingAngle) {
+  const mids = pieMidAngles(values, paddingAngle);
+  let cache = null;
+  return function PieLabel({ cx, cy, outerRadius, midAngle, index, percent, fill }) {
+    const key = `${cx},${cy},${outerRadius}`;
+    if (!cache || cache.key !== key) cache = { key, items: layoutPieLabels(mids, cx, cy, outerRadius) };
+    const item = cache.items[index];
+    if (!item) return null;
+
+    const rad = (midAngle * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = -Math.sin(rad);
+    const dir = item.right ? 1 : -1;
+    const labelX = cx + dir * (outerRadius + 22);
+    const points = [
+      [cx + (outerRadius + 2) * cos, cy + (outerRadius + 2) * sin],
+      [cx + (outerRadius + 10) * cos, cy + (outerRadius + 10) * sin],
+      [labelX, item.y]
+    ].map(point => point.join(",")).join(" ");
+    const share = percent * 100;
+
+    return (
+      <g>
+        <polyline points={points} fill="none" stroke={fill} strokeOpacity={0.55} strokeWidth={1} />
+        <text
+          x={labelX + dir * 3}
+          y={item.y}
+          fill={fill}
+          textAnchor={item.right ? "start" : "end"}
+          dominantBaseline="central"
+          fontSize={item.fontSize}
+        >
+          {share > 0 && share < 1 ? "<1%" : `${Math.round(share)}%`}
+        </text>
+      </g>
+    );
+  };
+}
 
 // Survive a page refresh:
 // - the current page (per browser tab) lives in sessionStorage;
@@ -1631,16 +1720,16 @@ function App() {
               <Chart title="Category distribution" subtitle="Active notes by category">
                 <ResponsiveContainer>
                   {categoryChart.mode === "pie" ? (
-                    <PieChart>
+                    <PieChart margin={PIE_MARGIN}>
                       <Pie
                         data={categoryChart.data}
                         dataKey="count"
                         nameKey="category"
-                        innerRadius={52}
-                        outerRadius={88}
+                        innerRadius="36%"
+                        outerRadius="60%"
                         paddingAngle={2}
                         cornerRadius={4}
-                        label={({ percent }) => `${Math.round(percent * 100)}%`}
+                        label={makePieLabel(categoryChart.data.map(item => Number(item.count)), 2)}
                         labelLine={false}
                       >
                         {categoryChart.data.map((x, i) => (
@@ -1931,32 +2020,62 @@ function CustomChart({ metric, type, data }) {
     "date";
   const yKey = metric === "cumulative_activity" ? "total" : "count";
 
-  if (!data?.length) return <div className="chart-empty">No data available for this chart yet.</div>;
+  // A pie can't show a 0 value, and its label would only add clutter.
+  const pieData = type === "pie" ? (data || []).filter(item => Number(item[yKey]) > 0) : data;
+
+  if (!pieData?.length) return <div className="chart-empty">No data available for this chart yet.</div>;
+
+  if (type === "pie") {
+    const total = pieData.reduce((sum, item) => sum + Number(item[yKey]), 0);
+    const many = pieData.length > PIE_MANY_SLICES;
+    const labelled = pieData.length <= PIE_LABEL_MAX_SLICES;
+    return (
+      <div className="pie-layout">
+        <div className="custom-chart custom-chart-pie">
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart margin={PIE_MARGIN}>
+              <Pie
+                data={pieData}
+                dataKey={yKey}
+                nameKey={xKey}
+                innerRadius={labelled ? "36%" : "50%"}
+                outerRadius={labelled ? "60%" : "82%"}
+                paddingAngle={many ? 0.5 : 2}
+                cornerRadius={4}
+                label={labelled ? makePieLabel(pieData.map(item => Number(item[yKey])), many ? 0.5 : 2) : false}
+                labelLine={false}
+              >
+                {pieData.map((item, i) => (
+                  <Cell key={i} fill={colors[i % colors.length]} stroke="#ffffff" strokeWidth={many ? 1 : 2} />
+                ))}
+              </Pie>
+              <Tooltip content={<ChartTooltip />} />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+        {/* Every slice with its value and share, so small slices are readable too. */}
+        <ul className="pie-legend">
+          {pieData.map((item, i) => {
+            const share = (Number(item[yKey]) / total) * 100;
+            return (
+              <li key={i}>
+                <span className="chart-legend-swatch" style={{ background: colors[i % colors.length] }} />
+                <span className="pie-legend-name">{item[xKey]}</span>
+                <span className="pie-legend-value">
+                  {item[yKey]} <small>({share < 1 ? "<1" : Math.round(share)}%)</small>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  }
 
   return (
     <div className="custom-chart">
       <ResponsiveContainer width="100%" height="100%">
-        {type === "pie" ? (
-          <PieChart>
-            <Pie
-              data={data}
-              dataKey={yKey}
-              nameKey={xKey}
-              innerRadius={48}
-              outerRadius={85}
-              paddingAngle={2}
-              cornerRadius={4}
-              label={({ percent }) => `${Math.round(percent * 100)}%`}
-              labelLine={false}
-            >
-              {data.map((item, i) => (
-                <Cell key={i} fill={colors[i % colors.length]} stroke="#ffffff" strokeWidth={2} />
-              ))}
-            </Pie>
-            <Tooltip content={<ChartTooltip />} />
-            <Legend content={renderChartLegend} />
-          </PieChart>
-        ) : type === "line" ? (
+        {type === "line" ? (
           <LineChart data={data} margin={{ top: 6, right: 8, left: -4, bottom: 0 }}>
             <CartesianGrid stroke={gridStroke} vertical={false} />
             <XAxis dataKey={xKey} tick={axisTick} axisLine={{ stroke: gridStroke }} tickLine={false} />

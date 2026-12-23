@@ -1337,6 +1337,61 @@ h1, h2, h3, p {
   min-height: 180px;
 }
 
+/* Pie chart: the pie on the left, the full list of slices on the right
+   (stacked on narrow screens). */
+.pie-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+
+.custom-chart-pie {
+  flex: 0 0 280px;
+  height: 260px;
+  margin: 0 auto;
+}
+
+.pie-legend {
+  flex: 1 1 260px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 175px);
+  align-content: start;
+  gap: 6px 24px;
+  max-height: 360px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 4px 0 0;
+  list-style: none;
+  font-size: 12px;
+  color: #5f5a6e;
+}
+
+.pie-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pie-legend-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pie-legend-value {
+  font-weight: 600;
+  color: #2b2738;
+  white-space: nowrap;
+}
+
+.pie-legend-value small {
+  font-weight: 400;
+  color: #9692a5;
+}
+
 .chart-empty {
   min-height: 160px;
   display: grid;
