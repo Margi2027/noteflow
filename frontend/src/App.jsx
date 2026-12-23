@@ -24,8 +24,11 @@ const axisTick = { fill: "#9692a5", fontSize: 11 };
 // Survive a page refresh:
 // - the current page (per browser tab) lives in sessionStorage;
 // - the open popup lives in the URL query (?modal=...), see setModalQuery;
-// - the note editor's text is autosaved as a draft on the backend (/api/drafts).
+// - the note editor's text is autosaved as a draft on the backend (/api/drafts),
+//   and copied to sessionStorage on every keystroke (EDITOR_BACKUP_KEY), which
+//   also covers text typed before a title and the last ~second before a refresh.
 const PAGE_KEY = "noteflow-page";
+const EDITOR_BACKUP_KEY = "noteflow-editor-backup";
 const CATEGORY_KEY = "noteflow-viewing-category";
 const AUTOSAVE_DELAY_MS = 800;
 const MODAL_QUERY_KEYS = ["modal", "note", "draft", "user", "category", "trashed"];
@@ -231,6 +234,19 @@ function App() {
     };
 
     try {
+      const backup = readJson(sessionStorage, EDITOR_BACKUP_KEY);
+      const urlNoteId = modal === "edit-note" ? id("note") : null;
+      if ((modal === "new-note" || modal === "edit-note") && backup?.values && (backup.noteId ?? null) === urlNoteId) {
+        // Reuse the backend draft only if it still exists.
+        let draftId = id("draft");
+        if (draftId) {
+          try { await req(`/drafts/${draftId}`); } catch { draftId = null; }
+        }
+        openEditorWith({ note: urlNoteId ? { id: urlNoteId } : null, values: backup.values, draftId });
+        // The backup may be newer than the backend draft: save it now.
+        if (backup.values.title?.trim()) queueDraftSave(backup.values);
+        return;
+      }
       if ((modal === "new-note" || modal === "edit-note") && id("draft")) {
         const draft = await req(`/drafts/${id("draft")}`);
         openEditorWith({
@@ -332,6 +348,10 @@ function App() {
 
     const subscription = noteForm.watch(values => {
       if (session !== editorSessionRef.current || publishingRef.current) return;
+      sessionStorage.setItem(EDITOR_BACKUP_KEY, JSON.stringify({
+        noteId: noteIdRef.current,
+        values: { title: values.title || "", content: values.content || "", category: values.category || "" }
+      }));
       clearTimeout(autosaveTimer.current);
       if (!values.title?.trim()) {
         setSaveStatus("needs-title");
@@ -358,7 +378,8 @@ function App() {
     setReading(null);
     setEditing(note);
     noteForm.reset(values);
-    setSaveStatus(status ?? (values.title.trim() ? "idle" : "needs-title"));
+    sessionStorage.setItem(EDITOR_BACKUP_KEY, JSON.stringify({ noteId: noteIdRef.current, values }));
+    setSaveStatus(status ??(values.title.trim() ? "idle" : "needs-title"));
     setModalQuery(
       note
         ? { modal: "edit-note", note: note.id, draft: draftId }
@@ -379,6 +400,7 @@ function App() {
     draftIdRef.current = null;
     noteIdRef.current = null;
     if (draftId) req(`/drafts/${draftId}`, { method: "DELETE" }).catch(() => {});
+    sessionStorage.removeItem(EDITOR_BACKUP_KEY);
     setShowEditor(false);
     setEditing(null);
     setSaveStatus("idle");
@@ -408,6 +430,7 @@ function App() {
     // user. A backend draft left open is removed by the startup cleanup.
     sessionStorage.removeItem(PAGE_KEY);
     sessionStorage.removeItem(CATEGORY_KEY);
+    sessionStorage.removeItem(EDITOR_BACKUP_KEY);
     setModalQuery(null);
     setPage("All Notes");
     setViewingCategory(null);
