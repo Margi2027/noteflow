@@ -1,0 +1,24 @@
+# kind cluster for NoteFlow: one node, with ports 80 and 443 of this machine
+# mapped into the cluster so the ingress is reachable at https://noteflow.localhost.
+#
+# Create:  kind create cluster --config kind-cluster.yaml --wait 120s
+# Delete:  kind delete cluster --name k8
+#
+# Port mappings can only be set when the cluster is created.
+# Kept outside k8s/ so "kubectl apply -f k8s/ -R" never tries to apply it.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: k8
+nodes:
+  - role: control-plane
+    labels:
+      ingress-ready: "true"          # the ingress controller runs on this node
+    extraPortMappings:
+      - containerPort: 80
+        hostPort: 80
+        listenAddress: "127.0.0.1"   # reachable only from this machine
+        protocol: TCP
+      - containerPort: 443
+        hostPort: 443
+        listenAddress: "127.0.0.1"
+        protocol: TCP

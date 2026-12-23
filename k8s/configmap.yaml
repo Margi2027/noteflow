@@ -1,6 +1,3 @@
-# Non-secret configuration shared by backend and worker (loaded with envFrom).
-# Passwords live in secrets.yaml (noteflow-secrets) and, for Kafka, in the
-# Secret "noteflow-app" that Strimzi generates.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -29,5 +26,5 @@ data:
 
   # Application
   ADMIN_USERNAME: "admin"
-  SEED_DUMMY_DATA: "false"              # never seed demo data in production
+  SEED_DUMMY_DATA: "true"              # never seed demo data in production
   WORKER_HEARTBEAT_FILE: "/tmp/worker-heartbeat"

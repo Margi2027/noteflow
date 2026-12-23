@@ -1,4 +1,4 @@
-# Stage 1: build the React application
+# ---------- Stage 1: build ----------
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package*.json ./
@@ -6,12 +6,18 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: serve the static files (non-root nginx, uid 101, port 8080)
-FROM nginxinc/nginx-unprivileged:1.28-alpine
-COPY --chown=nginx:nginx nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build --chown=nginx:nginx /app/dist /usr/share/nginx/html
-USER 101
+# ---------- Stage 2: run ----------
+FROM node:22-alpine
+ENV NODE_ENV=production \
+    PORT=8080 \
+    STATIC_DIR=/app/dist
+WORKDIR /app
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx \
+           /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+COPY --chown=node:node server.mjs ./
+COPY --from=build --chown=node:node /app/dist ./dist
+USER node
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
     CMD wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "server.mjs"]

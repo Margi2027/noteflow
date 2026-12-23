@@ -83,7 +83,9 @@ async function serveStatic(req, res) {
     return res.end();
   }
 
-  const found = (await findFile(urlPath)) || (await findFile("/index.html"));
+  // A missing /assets/ file is a real 404 (old build), not an app route.
+  const found = (await findFile(urlPath)) ||
+    (urlPath.startsWith("/assets/") ? null : await findFile("/index.html"));
   if (!found) {
     res.writeHead(404);
     return res.end("Not found");
@@ -92,6 +94,11 @@ async function serveStatic(req, res) {
   res.writeHead(200, {
     "content-type": TYPES[path.extname(found.file).toLowerCase()] || "application/octet-stream",
     "content-length": found.size,
+    // Vite puts a content hash in every file name under /assets/, so those can
+    // be cached for a year; index.html must always be fetched fresh.
+    "cache-control": urlPath.startsWith("/assets/")
+      ? "public, max-age=31536000, immutable"
+      : "no-cache",
   });
   if (req.method === "HEAD") return res.end();
   createReadStream(found.file).pipe(res);

@@ -4,6 +4,7 @@ metadata:
   name: frontend
   namespace: noteflow
 automountServiceAccountToken: false
+
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -39,9 +40,8 @@ spec:
       terminationGracePeriodSeconds: 20
       securityContext:
         runAsNonRoot: true
-        runAsUser: 101           # "nginx" user in nginx-unprivileged
-        runAsGroup: 101
-        fsGroup: 101
+        runAsUser: 1000          # "node" user in the node:alpine image
+        runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       topologySpreadConstraints:
@@ -58,8 +58,9 @@ spec:
       containers:
         - name: frontend
           # Immutable tag: bump for every release.
-          image: noteflow-frontend:1.0.0
+          image: noteflow-frontend:1.1.0
           imagePullPolicy: IfNotPresent
+          # Node serves the built React app (dist/)
           ports:
             - name: http
               containerPort: 8080
@@ -83,19 +84,6 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
-          volumeMounts:
-            - name: tmp                  # nginx pid and temp files (root filesystem is read-only)
-              mountPath: /tmp
-            - name: nginx-conf           # k8s/frontend/configmap.yaml -> default.conf
-              mountPath: /etc/nginx/conf.d
-              readOnly: true
-      volumes:
-        - name: tmp
-          emptyDir:
-            sizeLimit: 64Mi
-        - name: nginx-conf
-          configMap:
-            name: frontend-nginx
 ---
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
@@ -110,8 +98,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: frontend
-  minReplicas: 2
-  maxReplicas: 4
+  minReplicas: 1
+  maxReplicas: 3
   metrics:
     - type: Resource
       resource:
@@ -120,6 +108,7 @@ spec:
   behavior:
     scaleDown:
       stabilizationWindowSeconds: 300
+
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

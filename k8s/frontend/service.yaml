@@ -1,4 +1,3 @@
-# Internal Service for the React SPA; reached through the ingress.
 apiVersion: v1
 kind: Service
 metadata:
