@@ -19,13 +19,21 @@ data:
     bind 0.0.0.0
     protected-mode yes
     port 6379
-    dir /data
-    appendonly yes
+
+    # Saves data on the PVC disk, the only folder where it's kept.
+    dir /data    
+
+    # Writes every change to disk (/data), so the cache survives a restart.             
+    appendonly yes     
     appendfsync everysec
+    
     # Cache workload: evict least-recently-used keys instead of failing writes.
     # Keep below the container memory limit (512Mi).
     maxmemory 384mb
-    maxmemory-policy allkeys-lru
+
+    # It's a cache, so when it's full Redis should drop the oldest keys and keep working.
+    maxmemory-policy allkeys-lru  
+   
     # Dangerous commands the app never needs.
     rename-command FLUSHALL ""
     rename-command FLUSHDB ""
@@ -76,7 +84,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: redis
-          image: redis:8.12-alpine           # same version as docker-compose
+          image: redis:8.12-alpine           
           imagePullPolicy: IfNotPresent
           command: ["redis-server"]
           args: ["/etc/redis/redis.conf", "--requirepass", "$(REDIS_PASSWORD)"]

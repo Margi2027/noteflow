@@ -1,12 +1,12 @@
-# PostgreSQL: the source of truth. StatefulSet = stable identity + its own
-# PersistentVolumeClaim. Single primary; for automatic failover and
-# point-in-time recovery use an operator (CloudNativePG) or a managed DB.
+# PostgreSQL: StatefulSet = stable identity + its own PersistentVolumeClaim. 
+# Single primary; for automatic failover and point-in-time recovery use an operator (CloudNativePG) or a managed DB.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: postgres
   namespace: noteflow
 automountServiceAccountToken: false
+
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -61,7 +61,7 @@ spec:
             - -c
             - effective_cache_size=768MB
             - -c
-            - log_min_duration_statement=500
+            - log_min_duration_statement=500   # identify slow queries and performance problems.
           ports:
             - name: postgres
               containerPort: 5432
@@ -88,13 +88,16 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 6
+          
           resources:
             requests: { cpu: 250m, memory: 512Mi }
             limits: { memory: 1536Mi }         # no CPU limit: avoids throttling a DB
+          
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
+         
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql   # PGDATA for postgres 18 lives under here
@@ -113,6 +116,7 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 256Mi
+  
   volumeClaimTemplates:
     - metadata:
         name: data

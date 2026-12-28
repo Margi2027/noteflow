@@ -11,8 +11,7 @@ metadata:
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
 ---
-# Defaults for any container that does not declare resources (every
-# manifest here does; this is a safety net, e.g. for operator-made pods).
+# Controls resource requests and limits for individual containers.
 apiVersion: v1
 kind: LimitRange
 metadata:
@@ -29,8 +28,8 @@ spec:
       max:
         memory: 4Gi
 ---
-# Upper bound for the namespace, so a bad rollout or HPA cannot consume
-# the whole cluster. Sized for the max replica counts in this folder.
+# Controls total resource consumption across the namespace.
+# API server admission plugin manage this request. 
 apiVersion: v1
 kind: ResourceQuota
 metadata:

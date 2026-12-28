@@ -1,12 +1,10 @@
-# ClickHouse: analytics mirror of notes (app/analytics_store.py). PostgreSQL
-# stays the source of truth: the backend re-syncs this mirror on every
-# start, so losing the volume loses no data; it only avoids a full resync.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: clickhouse
   namespace: noteflow
 automountServiceAccountToken: false
+
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -15,16 +13,13 @@ metadata:
   namespace: noteflow
 data:
   # Merged into the server config from config.d/.
-  noteflow.xml: |
-    <clickhouse>
-      <logger>
-        <level>warning</level>
-        <console>1</console>
-      </logger>
-      <!-- Stay well inside the container memory limit. -->
-      <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
-      <mark_cache_size>268435456</mark_cache_size>
-    </clickhouse>
+  noteflow.yaml: |
+    max_server_memory_usage_to_ram_ratio: 0.75
+    mark_cache_size: 268435456
+    logger:
+      level: warning
+      console: 1
+    
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -118,8 +113,8 @@ spec:
             - name: tmp
               mountPath: /tmp
             - name: config
-              mountPath: /etc/clickhouse-server/config.d/noteflow.xml
-              subPath: noteflow.xml
+              mountPath: /etc/clickhouse-server/config.d/noteflow.yaml
+              subPath: noteflow.yaml
               readOnly: true
       volumes:
         - name: logs
