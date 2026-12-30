@@ -1,0 +1,40 @@
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  namespace: noteflow-kafka
+  labels:
+    strimzi.io/cluster: noteflow-kafka    
+spec:
+  replicas: 1                     
+  roles:
+    - controller
+    - broker
+  resources:
+    requests: { cpu: 250m, memory: 1Gi }
+    limits: { memory: 1Gi }
+  jvmOptions:                             # java gives memory to kafka.
+    -Xms: 512m
+    -Xmx: 512m
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: 20Gi
+        class: standard
+        deleteClaim: false
+        kraftMetadata: shared
+  
+  # Security: non-root, no privilege escalation, no Linux capabilities.
+  template:
+    pod:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+    kafkaContainer:
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }

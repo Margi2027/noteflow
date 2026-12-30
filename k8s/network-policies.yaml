@@ -11,6 +11,7 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: ["Ingress"]
+  
 ---
 # Ingress controller (namespace caddy-system) -> frontend and backend.
 # Using another controller? Change the namespace name here.

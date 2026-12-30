@@ -1,6 +1,4 @@
-# Namespace for the whole application.
-# Every pod must meet the "restricted" Pod Security Standard: non-root, no
-# privilege escalation, all capabilities dropped, seccomp RuntimeDefault.
+# Every pod must meet the "restricted" Pod Security Standard: non-root, no privilege escalation, all capabilities dropped, seccomp RuntimeDefault.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -10,6 +8,17 @@ metadata:
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/warn: restricted
+
+---
+# Kafka runs in its own namespace (k8s/kafka/), with the same security level.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: noteflow-kafka
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+
 ---
 # Controls resource requests and limits for individual containers.
 apiVersion: v1
@@ -27,6 +36,7 @@ spec:
         memory: 512Mi
       max:
         memory: 4Gi
+        
 ---
 # Controls total resource consumption across the namespace.
 # API server admission plugin manage this request. 

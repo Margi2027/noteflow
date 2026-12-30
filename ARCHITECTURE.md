@@ -6,7 +6,7 @@ bulk CSV/JSON import and an analytics dashboard.
 
 It is built from a small set of containerised services:
 
-    Frontend    React single-page app, served by nginx
+    Frontend    React single-page app (nginx in Compose, Node server in Kubernetes)
     Backend     FastAPI REST API
     Worker      Kafka consumer that runs bulk imports
     Datastores  PostgreSQL, Redis, Kafka, ClickHouse
@@ -46,7 +46,7 @@ Contents
 | Layer              | Technology                                          | Used for                                    |
 |--------------------|-----------------------------------------------------|---------------------------------------------|
 | Frontend           | React 18, Vite 5, Recharts, lucide-react            | Notes, categories, trash, users, analytics  |
-| Web server         | nginx-unprivileged 1.28 (non-root)                  | Serves the SPA, proxies /api to the backend |
+| Web server         | nginx-unprivileged 1.28 (Compose), Node 22 (K8s)    | Serves the SPA, proxies /api to the backend |
 | Backend API        | Python 3.12, FastAPI, Uvicorn, Pydantic 2           | REST API, auth, business logic              |
 | ORM / DB driver    | SQLAlchemy 2, psycopg 3                             | PostgreSQL access                           |
 | Auth               | PyJWT (HS256), pwdlib (Argon2)                      | Login tokens and password hashing           |
@@ -55,7 +55,7 @@ Contents
 | Message broker     | Apache Kafka (KRaft, no ZooKeeper), confluent-kafka | Asynchronous bulk-import queue              |
 | Analytics database | ClickHouse 26.3, clickhouse-connect                 | Column store behind the analytics dashboard |
 | Containers         | Docker multi-stage builds, Docker Compose           | Local environment                           |
-| Orchestration      | Kubernetes, Strimzi (Kafka), Caddy (ingress, TLS)   | Cluster deployment                          |
+| Orchestration      | Kubernetes (kind), Helm, Strimzi, Caddy ingress     | Cluster deployment                          |
 
 
 2. System Overview
@@ -68,7 +68,7 @@ Contents
                                     |
                                     v
                     +-------------------------------+
-                    |  frontend   (nginx :8080)     |  serves the static SPA
+                    |  frontend   (:8080)           |  serves the static SPA
                     |  /api /health /docs  ---------+-----+  reverse proxy
                     +-------------------------------+     |
                                                           v
@@ -113,34 +113,37 @@ Design principles:
     Workspace : All Notes, Categories, Category Notes, Trash, Users (admin only)
     Insights  : Analytics, Chart Studio
 - Every API call goes to the relative path /api/..., so the frontend never
-  needs to know the backend's address. nginx forwards those calls.
+  needs to know the backend's address. The frontend server (nginx in
+  Compose, Node in Kubernetes) or the Ingress forwards those calls.
 - The JWT is kept in localStorage ("token") and sent as
   "Authorization: Bearer <token>".
 - Chart Studio's saved charts live only in the browser's localStorage
   (noteflow-charts-<userId>). They are not stored on the server.
 
-Image build (multi-stage):
+Two images, one per environment:
 
-    Stage 1   node:22-alpine                  npm run build
-    Stage 2   nginx-unprivileged:1.28-alpine  serves /usr/share/nginx/html on :8080 as uid 101
+| File           | Stage 2 (runtime)                  | Config         | Used by                     |
+|----------------|------------------------------------|----------------|-----------------------------|
+| Dockerfile     | node:22-alpine, node server.mjs    | server.mjs     | Kubernetes (image 1.1.0)    |
+| Dockerfile.dev | nginx-unprivileged:1.28-alpine     | nginx.dev.conf | Docker Compose              |
 
-| Dockerfile     | nginx config   | Used by                  |
-|----------------|----------------|--------------------------|
-| Dockerfile     | nginx.conf     | Kubernetes image (1.0.0) |
-| Dockerfile.dev | nginx.dev.conf | Docker Compose           |
+Both build the app the same way (stage 1: node:22-alpine, npm run build)
+and listen on :8080 as a non-root user (node uid 1000 / nginx uid 101).
+The Kubernetes image needs no ConfigMap: server.mjs is part of the image,
+and the backend address comes from BACKEND_URL (default http://backend:8000).
 
-In Kubernetes the nginx config is replaced by the ConfigMap frontend-nginx
-(k8s/frontend/configmap.yaml).
+Routes (same in server.mjs and nginx.dev.conf):
 
-nginx routes:
+| Path                 | Goes to                                         |
+|----------------------|-------------------------------------------------|
+| /                    | SPA (unknown paths fall back to index.html)     |
+| /assets/             | Static files, cached for 1 year (missing = 404) |
+| /api/                | backend:8000                                    |
+| /health              | backend:8000                                    |
+| /docs, /openapi.json | FastAPI Swagger UI and schema                   |
 
-| Path                 | Goes to                                     |
-|----------------------|---------------------------------------------|
-| /                    | SPA (unknown paths fall back to index.html) |
-| /assets/             | Static files, cached for 1 year             |
-| /api/                | backend:8000                                |
-| /health              | backend:8000                                |
-| /docs, /openapi.json | FastAPI Swagger UI and schema               |
+In Kubernetes the Caddy Ingress sends /api, /health and /docs straight to
+the backend, so the frontend proxy is only used with a port-forward.
 
 
 3.2 Backend API (backend/app/)
@@ -400,19 +403,20 @@ turns off caching and rate limiting but never breaks a request.
 | Consumer group | noteflow-import-workers                                                   |
 | Offsets        | Auto-commit off; committed only after the database commit (at-least-once) |
 | Idempotency    | A job already "completed" is skipped if redelivered                       |
-| Authentication | None in Compose; SCRAM-SHA-512 user noteflow-app in Kubernetes            |
+| Authentication | None; in Kubernetes a NetworkPolicy allows only backend and worker pods   |
 
 Kafka per environment:
 
 | Environment    | Brokers                                | Topic settings                                       |
 |----------------|----------------------------------------|------------------------------------------------------|
 | Docker Compose | 1 broker, KRaft (apache/kafka 3.9.3)   | Created automatically                                |
-| Kubernetes     | 3 nodes (controller + broker), Strimzi | 3 partitions, replicas 3, min ISR 2, 7-day retention |
+| Kubernetes     | 1 node (controller + broker), Strimzi, | 3 partitions, replicas 1, 7-day retention, 10 MiB    |
+|                | namespace noteflow-kafka               | messages (k8s/kafka/topic.yaml)                      |
 
 If Kafka is unavailable when an import is submitted, the job is marked
 "failed" and the API returns 503. Everything else keeps working.
 
-See KAFKA.md for a hands-on walkthrough.
+See KUBERNETES.md Step 6 for the Kubernetes setup.
 
 
 9. Authentication and Authorization
@@ -526,8 +530,8 @@ URLs once running:
 ---------------------------
 
 All manifests are in k8s/, one folder per service, applied with plain
-kubectl. Step-by-step commands are in k8s.md. Background and explanations
-are in KUBERNETES.md and k8s/README.md.
+kubectl. Helm installs only the two operators (Strimzi and the Caddy ingress
+controller). Copy-paste commands are in k8s.md, explanations in KUBERNETES.md.
 
 12.1 Cluster layout
 
@@ -536,26 +540,30 @@ are in KUBERNETES.md and k8s/README.md.
     |  namespace caddy-system          namespace strimzi           namespace kube-system    |
     |  +----------------------+        +-------------------+       +-------------------+    |
     |  | Caddy ingress        |        | Strimzi operator  |       | metrics-server    |    |
-    |  | controller (TLS)     |        | (manages Kafka)   |       | (feeds the HPAs)  |    |
+    |  | controller (TLS)     |        | (manages Kafka)   |       | (optional, HPAs)  |    |
     |  +----------+-----------+        +---------+---------+       +-------------------+    |
     |             |                              | creates and runs                         |
-    |  ===========|==============================|=========== namespace noteflow ========== |
-    |             |                              |                                          |
-    |      /api, /health, /docs           /      |                                          |
-    |             |                       |      |                                          |
-    |             v                       v      |                                          |
-    |      +-------------+         +-------------+--+                                       |
-    |      | backend     |<--------| frontend       |   (nginx proxy, used without Ingress) |
-    |      | HPA 2-6     |         | HPA 2-4        |                                       |
-    |      +--+--+--+--+-+         +----------------+                                       |
-    |         |  |  |  |                                                                   |
-    |         |  |  |  +------------------------------+                                    |
-    |         |  |  +------------------+               |                                   |
-    |         v  v                     v               v                                   |
-    |   +----------+  +--------+  +------------+  +------------------+   +-------------+   |
-    |   | postgres |  | redis  |  | clickhouse |  | Kafka (3 nodes)  |-->| worker (x2) |   |
-    |   | 20Gi PVC |  | 5Gi PVC|  | 20Gi PVC   |  | noteflow-kafka-* |   +-------------+   |
-    |   +----------+  +--------+  +------------+  +------------------+                      |
+    |             |                  ============|========= namespace noteflow-kafka ====== |
+    |             |                              v                                          |
+    |             |                    +--------------------------------+                   |
+    |             |                    | noteflow-kafka-dual-role-0     |                   |
+    |             |                    | topic noteflow.imports  :9092  |                   |
+    |             |                    +---------------^----------------+                   |
+    |  ===========|====================================|======= namespace noteflow ======== |
+    |             |                                    |                                    |
+    |      /api, /health, /docs           /            | produce / consume                  |
+    |             |                       |            |                                    |
+    |             v                       v            |                                    |
+    |      +-------------+         +----------------+  |       +-------------+              |
+    |      | backend     |<--------| frontend       |  +-------| worker (x1) |              |
+    |      | HPA 2-4     |         | HPA 1-3 (Node) |          +-------------+              |
+    |      +--+--+--+----+         +----------------+                                       |
+    |         |  |  |        (Node proxy, used only without the Ingress)                    |
+    |         v  v  v                                                                       |
+    |   +----------+  +--------+  +------------+                                            |
+    |   | postgres |  | redis  |  | clickhouse |                                            |
+    |   | 20Gi PVC |  | 5Gi PVC|  | 20Gi PVC   |                                            |
+    |   +----------+  +--------+  +------------+                                            |
     |        ^                                                                              |
     |        +-- postgres-backup CronJob (nightly pg_dump, 20Gi PVC, 7-day retention)       |
     +---------------------------------------------------------------------------------------+
@@ -567,13 +575,13 @@ The worker also connects to postgres, redis and clickhouse (lines omitted).
 
 | Service    | Kind                           | Replicas | Requests -> limits        | Extras                            |
 |------------|--------------------------------|----------|---------------------------|-----------------------------------|
-| frontend   | Deployment + Service + Ingress | HPA 2-4  | 50m/64Mi -> 500m/128Mi    | PDB, nginx ConfigMap, TLS ingress |
-| backend    | Deployment + Service           | HPA 2-6  | 250m/384Mi -> 1 CPU/768Mi | PDB, waits for postgres           |
-| worker     | Deployment (no Service)        | 2        | 200m/256Mi -> 1 CPU/768Mi | PDB, waits for backend, heartbeat |
+| frontend   | Deployment + Service + Ingress | HPA 1-3  | 50m/64Mi -> 500m/128Mi    | PDB, Node server, TLS ingress     |
+| backend    | Deployment + Service           | HPA 2-4  | 250m/384Mi -> 1 CPU/768Mi | PDB, waits for postgres           |
+| worker     | Deployment (no Service)        | 1        | 200m/256Mi -> 1 CPU/768Mi | PDB, waits for backend, heartbeat |
 | postgres   | StatefulSet + 2 Services       | 1        | 250m/512Mi -> 1.5Gi       | 20Gi PVC, nightly backup CronJob  |
 | redis      | StatefulSet + 2 Services       | 1        | 100m/256Mi -> 512Mi       | Password, AOF, LRU 384mb, 5Gi PVC |
 | clickhouse | StatefulSet + 2 Services       | 1        | 500m/1Gi -> 2Gi           | 20Gi PVC                          |
-| kafka      | Strimzi Kafka + KafkaNodePool  | 3        | 250m/1.5Gi -> 1.5Gi each  | SCRAM auth, ACLs, RF 3, min ISR 2 |
+| kafka      | Strimzi Kafka + KafkaNodePool  | 1        | 250m/1Gi -> 1Gi           | Own namespace, no auth, RF 1      |
 
 Stateful services have no CPU limit (avoids throttling a database). Every
 container has a memory limit. All data volumes keep their data if the
@@ -582,24 +590,26 @@ StatefulSet is deleted (PVC retention policy Retain).
 
 12.3 Startup order
 
-    namespace, configmap, secrets
+    namespaces, configmap, secrets
               |
               v
     postgres ----> redis ----> clickhouse         (data stores)
               |
               v
+    Strimzi operator --> kafka/ (Kafka, node pool, topic in noteflow-kafka)
+              |
+              v
     backend   (init container waits for postgres:5432)
               |
               v
-    Strimzi operator --> kafka/ (Kafka, topic, user --> Secret noteflow-app)
+    worker    (init container waits for backend /health)
               |
               v
-    worker    (init container waits for backend /health)
+    frontend --> Caddy ingress controller + Ingress --> NetworkPolicies
 
-The backend reads the Kafka password from the Secret noteflow-app, which
-Strimzi creates. Until Kafka is deployed, a placeholder Secret lets the
-backend start (see k8s.md). The backend works without Kafka; only imports
-fail.
+The backend starts without Kafka (only imports fail until it is up), so the
+Kafka step can also come later. The backend and worker reach Kafka at
+noteflow-kafka-kafka-bootstrap.noteflow-kafka.svc:9092.
 
 
 12.4 Health probes
@@ -624,8 +634,8 @@ restart-loop every backend pod.
 | Pod Security         | Namespace enforces "restricted": non-root, no privilege escalation     |
 | Container hardening  | Read-only root filesystem, all capabilities dropped, seccomp           |
 | Service accounts     | One per service, no API token mounted                                  |
-| Secrets              | noteflow-secrets (app) and noteflow-app (Kafka, made by Strimzi)       |
-| Kafka                | SCRAM-SHA-512 login, ACLs: one topic, one consumer group               |
+| Secrets              | noteflow-secrets (5 keys); k8s/secrets.yaml is git-ignored             |
+| Kafka                | No login; Strimzi NetworkPolicy allows only backend and worker pods    |
 | TLS                  | Terminated at Caddy; certificate automatic (local CA or Let's Encrypt) |
 | Resource guard rails | LimitRange defaults + ResourceQuota (8 CPU, 16Gi, 200Gi storage)       |
 
@@ -633,7 +643,7 @@ Network policies (default: deny all inbound traffic, then allow only these):
 
 | To         | Allowed from                          | Port |
 |------------|---------------------------------------|------|
-| frontend   | Caddy ingress controller              | 8080 |
+| frontend   | caddy-system namespace                | 8080 |
 | backend    | Caddy ingress, frontend, worker       | 8000 |
 | postgres   | backend, worker, postgres-backup      | 5432 |
 | redis      | backend, worker                       | 6379 |
@@ -643,9 +653,9 @@ Network policies (default: deny all inbound traffic, then allow only these):
 
 12.6 Releases and rollback
 
-    1. Build a new image tag, for example 1.0.1.
-    2. Change image: in backend/, worker/ and frontend/ deployment.yaml.
-    3. kubectl apply -f k8s/ -R
+    1. Build a new image tag, for example 1.0.1, and kind load it.
+    2. Change image: in backend/ and worker/ (or frontend/) deployment.yaml.
+    3. kubectl apply -f k8s/backend/ -f k8s/worker/
 
 Pods are replaced one at a time (maxUnavailable 0), so there is no downtime.
 
@@ -663,15 +673,15 @@ Secret noteflow-secrets.
 | DATABASE_URL                      | backend, worker             | SQLAlchemy URL to Postgres                 |
 | POSTGRES_USER / _PASSWORD / _DB   | postgres                    | Database bootstrap                         |
 | REDIS_URL                         | backend, worker             | e.g. redis://:<pw>@redis:6379/0            |
-| KAFKA_BOOTSTRAP                   | backend, worker             | kafka:9092 / noteflow-kafka-bootstrap:9092 |
-| KAFKA_SECURITY_PROTOCOL           | backend, worker             | SASL_PLAINTEXT in Kubernetes               |
-| KAFKA_SASL_MECHANISM              | backend, worker             | SCRAM-SHA-512 in Kubernetes                |
-| KAFKA_SASL_USERNAME / _PASSWORD   | backend, worker             | noteflow-app / from Strimzi Secret         |
+| KAFKA_BOOTSTRAP                   | backend, worker             | kafka:9092 (Compose) /                     |
+|                                   |                             | noteflow-kafka-kafka-bootstrap.            |
+|                                   |                             | noteflow-kafka.svc:9092 (Kubernetes)       |
+| KAFKA_SECURITY_PROTOCOL, _SASL_*  | backend, worker             | Optional; unset = no Kafka login (default) |
 | CLICKHOUSE_HOST / _PORT           | backend, worker             | clickhouse:8123                            |
 | CLICKHOUSE_DB / _USER / _PASSWORD | clickhouse, backend, worker | Created by ClickHouse on first start       |
 | JWT_SECRET                        | backend                     | Token signing key (32+ random characters)  |
 | ADMIN_USERNAME / ADMIN_PASSWORD   | backend                     | Initial admin account                      |
-| SEED_DUMMY_DATA                   | backend                     | "false" turns off demo seeding             |
+| SEED_DUMMY_DATA                   | backend                     | "false" turns off demo seeding (K8s: true) |
 | WORKER_HEARTBEAT_FILE             | worker                      | Liveness file (/tmp/worker-heartbeat)      |
 
 In Kubernetes, DATABASE_URL and REDIS_URL are assembled inside the
@@ -745,7 +755,8 @@ Back up and restore Postgres (the only store that must be backed up):
 
 Status and logs:
 
-    kubectl -n noteflow get pods,svc,pvc,hpa,pdb
+    kubectl -n noteflow get pods,svc,pvc,ingress,hpa,pdb
+    kubectl -n noteflow-kafka get pods,kafka,kafkatopic
     kubectl -n noteflow logs -f deploy/backend
     kubectl -n noteflow logs -f deploy/worker
 
@@ -754,6 +765,7 @@ Inspect data:
     kubectl -n noteflow exec -it postgres-0 -- psql -U noteflow -d noteflow
     kubectl -n noteflow exec redis-0 -- sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning --scan --pattern "analytics:*"'
     kubectl -n noteflow exec clickhouse-0 -- sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" -d notes_analytics -q "SELECT countIf(is_purged = 0) FROM notes FINAL"'
+    kubectl -n noteflow-kafka exec noteflow-kafka-dual-role-0 -- bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group noteflow-import-workers
 
 Back up Postgres now:
 
@@ -781,8 +793,9 @@ Restart or roll back:
 | Backups            | Nightly dumps stay inside the cluster         | Copy dumps to object storage                |
 | Secrets            | .env file / plain Kubernetes Secret           | Vault, cloud KMS or External Secrets        |
 | Compose TLS        | None (Kubernetes has TLS at the ingress)      | Reverse proxy with TLS if exposed           |
+| Kafka (Kubernetes) | 1 node, replication 1, no TLS or login        | 3 nodes, replication 3, TLS + SCRAM auth    |
+| .env.example       | Missing DATABASE_URL, REDIS_URL, Kafka keys   | Add every key docker-compose.yml needs      |
 | Fresh-install seed | seed_data.py still uses a generic template    | Use the curated seed_concepts content       |
-| README             | Mentions Traefik and Node "serve"             | Update to the nginx frontend described here |
 
 
 17. Repository Layout
@@ -790,13 +803,13 @@ Restart or roll back:
 
     noteflow-new/
     |-- ARCHITECTURE.md             this document
-    |-- README.md                   quick start
-    |-- KAFKA.md                    Kafka walkthrough
-    |-- KUBERNETES.md               Kubernetes background and explanations
-    |-- k8s.md                      Kubernetes step-by-step deploy commands
+    |-- README.md                   quick start (Docker Compose)
+    |-- KUBERNETES.md               Kubernetes guide with explanations
+    |-- k8s.md                      Kubernetes copy-paste deploy commands
+    |-- kind-cluster.yaml           kind cluster "k8" with ports 80/443
     |-- docker-compose.yml          local stack
     |-- .env.example                configuration template
-    |-- backups/                    Postgres dumps (real data - keep private)
+    |-- backups/                    Postgres dumps (real data - keep private, git-ignored)
     |
     |-- backend/
     |   |-- Dockerfile              multi-stage Python image, non-root
@@ -816,22 +829,23 @@ Restart or roll back:
     |       +-- seed_concepts/      concept content, one file per category
     |
     |-- frontend/
-    |   |-- Dockerfile              Node build -> nginx (Kubernetes image)
+    |   |-- Dockerfile              Node build -> node server.mjs (Kubernetes image)
     |   |-- Dockerfile.dev          Node build -> nginx (Compose)
-    |   |-- nginx.conf              SPA + reverse proxy
+    |   |-- server.mjs              static files + /api proxy (Kubernetes)
+    |   |-- nginx.dev.conf          static files + /api proxy (Compose)
     |   |-- vite.config.js          dev server proxy
     |   +-- src/App.jsx             the React application
     |
     +-- k8s/
-        |-- README.md               overview and install order
-        |-- namespace.yaml          namespace, LimitRange, ResourceQuota
+        |-- namespace.yaml          namespaces noteflow + noteflow-kafka, LimitRange, ResourceQuota
         |-- configmap.yaml          non-secret settings
         |-- secrets.yaml.example    secret template (real secrets.yaml is local only)
         |-- network-policies.yaml   default deny + allow rules
-        |-- frontend/               Deployment, HPA, PDB, Service, Ingress, nginx ConfigMap
+        |-- frontend/               Deployment, HPA, PDB, Service, Ingress
         |-- backend/                Deployment, HPA, PDB, Service
         |-- worker/                 Deployment, PDB
         |-- postgres/               StatefulSet, Services, backup CronJob
         |-- redis/                  StatefulSet, config, Services
         |-- clickhouse/             StatefulSet, config, Services
-        +-- kafka/                  Strimzi Kafka, node pool, topic, user
+        |-- kafka/                  Strimzi Kafka (cluster.yaml), node pool, topic
+        +-- caddy/values.yaml       Helm values for the Caddy ingress controller

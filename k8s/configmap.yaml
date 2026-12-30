@@ -12,11 +12,8 @@ data:
   # Redis (REDIS_URL is assembled in the Deployments, with the password)
   REDIS_HOST: "redis"
 
-  # Kafka (Strimzi). Bootstrap Service = <cluster-name>-kafka-bootstrap.
-  KAFKA_BOOTSTRAP: "noteflow-kafka-bootstrap:9092"
-  KAFKA_SECURITY_PROTOCOL: "SASL_PLAINTEXT"
-  KAFKA_SASL_MECHANISM: "SCRAM-SHA-512"
-  KAFKA_SASL_USERNAME: "noteflow-app"   # = KafkaUser name in kafka/user.yaml
+  # Kafka (Strimzi) in namespace noteflow-kafka: <service>.<namespace>.svc
+  KAFKA_BOOTSTRAP: "noteflow-kafka-kafka-bootstrap.noteflow-kafka.svc:9092"
 
   # ClickHouse
   CLICKHOUSE_HOST: "clickhouse"
