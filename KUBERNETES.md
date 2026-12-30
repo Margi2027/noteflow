@@ -486,6 +486,9 @@ has no Service, no port and no readiness probe.
 - livenessProbe: the consumer loop touches /tmp/worker-heartbeat about every
   second; a file older than 120 seconds means the loop is stuck.
 - Fewer secrets than the backend: no JWT_SECRET or ADMIN_PASSWORD.
+- PDB maxUnavailable: 1. With 1 replica, minAvailable: 1 would mean the pod
+  can never be evicted, so "kubectl drain" would wait forever. (The backend
+  keeps minAvailable: 1 because its HPA always runs at least 2 pods.)
 - replicas: 1. All workers join consumer group noteflow-import-workers and
   share the topic's 3 partitions, so more than 3 workers would sit idle.
 
@@ -508,7 +511,7 @@ means every message is processed):
 | ServiceAccount | Own identity, no API token                                 |
 | Deployment     | node server.mjs on port 8080 as uid 1000, read-only FS     |
 | HPA            | 1-3 pods by CPU                                            |
-| PDB            | Keeps at least 1 pod running during node drains            |
+| PDB            | maxUnavailable 1: drains may evict the single pod          |
 | Service        | frontend:80 -> targetPort "http" (containerPort 8080)      |
 
 Why port 8080 and not 80: a non-root process cannot listen on ports below
@@ -841,6 +844,7 @@ Cluster lifecycle:
 | Health checks               | Startup + readiness (/health, checks DB) + liveness (/livez, process only) |
 | Resource management         | Requests and limits on every container, LimitRange, ResourceQuota          |
 | Availability                | HPAs, PDBs, maxUnavailable 0 rollouts, preStop drain, topology spread      |
+| Drain-safe PDBs             | minAvailable 1 only with 2+ replicas; maxUnavailable 1 for single pods     |
 | Network segmentation        | Default-deny ingress with explicit allow rules; Kafka limited to 2 apps    |
 | Encryption in transit       | HTTPS at the Caddy ingress (in-cluster traffic is plain, kept internal)    |
 | Data protection             | PVC Retain policy, Strimzi deleteClaim false, nightly pg_dump              |
