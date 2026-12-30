@@ -84,7 +84,7 @@ Verify:
     kubectl -n noteflow exec postgres-0 -- psql -U noteflow -d noteflow -c 'select version();'
 
 Note: data-postgres-0 should be Bound. postgres-backups stays Pending
-until the first nightly backup runs (02:30 UTC). This is normal.
+until the first daily backup runs (12:30 India time). This is normal.
 To run a backup now:
 
     kubectl -n noteflow create job --from=cronjob/postgres-backup backup-now

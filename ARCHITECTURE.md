@@ -565,7 +565,7 @@ controller). Copy-paste commands are in k8s.md, explanations in KUBERNETES.md.
     |   | 20Gi PVC |  | 5Gi PVC|  | 20Gi PVC   |                                            |
     |   +----------+  +--------+  +------------+                                            |
     |        ^                                                                              |
-    |        +-- postgres-backup CronJob (nightly pg_dump, 20Gi PVC, 7-day retention)       |
+    |        +-- postgres-backup CronJob (daily 12:30 IST pg_dump, 20Gi PVC, 7-day retention)|
     +---------------------------------------------------------------------------------------+
 
 The worker also connects to postgres, redis and clickhouse (lines omitted).
@@ -578,7 +578,7 @@ The worker also connects to postgres, redis and clickhouse (lines omitted).
 | frontend   | Deployment + Service + Ingress | HPA 1-3  | 50m/64Mi -> 500m/128Mi    | PDB, Node server, TLS ingress     |
 | backend    | Deployment + Service           | HPA 2-4  | 250m/384Mi -> 1 CPU/768Mi | PDB, waits for postgres           |
 | worker     | Deployment (no Service)        | 1        | 200m/256Mi -> 1 CPU/768Mi | PDB, waits for backend, heartbeat |
-| postgres   | StatefulSet + 2 Services       | 1        | 250m/512Mi -> 1.5Gi       | 20Gi PVC, nightly backup CronJob  |
+| postgres   | StatefulSet + 2 Services       | 1        | 250m/512Mi -> 1.5Gi       | 20Gi PVC, daily backup CronJob    |
 | redis      | StatefulSet + 2 Services       | 1        | 100m/256Mi -> 512Mi       | Password, AOF, LRU 384mb, 5Gi PVC |
 | clickhouse | StatefulSet + 2 Services       | 1        | 500m/1Gi -> 2Gi           | 20Gi PVC                          |
 | kafka      | Strimzi Kafka + KafkaNodePool  | 1        | 250m/1Gi -> 1Gi           | Own namespace, no auth, RF 1      |
@@ -790,7 +790,7 @@ Restart or roll back:
 | Kafka retries      | No retry with backoff, no dead-letter topic   | Retries with backoff and a DLQ topic        |
 | Kafka producer     | New producer per request                      | One long-lived producer                     |
 | Datastore HA       | One replica of Postgres, Redis and ClickHouse | CloudNativePG / managed services            |
-| Backups            | Nightly dumps stay inside the cluster         | Copy dumps to object storage                |
+| Backups            | Daily dumps stay inside the cluster           | Copy dumps to object storage                |
 | Secrets            | .env file / plain Kubernetes Secret           | Vault, cloud KMS or External Secrets        |
 | Compose TLS        | None (Kubernetes has TLS at the ingress)      | Reverse proxy with TLS if exposed           |
 | Kafka (Kubernetes) | 1 node, replication 1, no TLS or login        | 3 nodes, replication 3, TLS + SCRAM auth    |
