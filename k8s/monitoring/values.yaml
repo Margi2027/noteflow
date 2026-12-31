@@ -1,11 +1,3 @@
-# Prometheus + Grafana for the kind cluster (helm chart prometheus-community/kube-prometheus-stack 96.13.1).
-#   kubectl create namespace monitoring
-#   kubectl -n monitoring create secret generic grafana-admin \
-#     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -hex 16)"
-#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 96.13.1 \
-#     -n monitoring -f k8s/monitoring/values.yaml
-# Grafana: https://grafana.localhost   (password: see KUBERNETES / k8s.md monitoring step)
-
 # Alerts are not routed anywhere yet: skip Alertmanager to save memory.
 alertmanager:
   enabled: false
@@ -46,8 +38,19 @@ grafana:
     limits: { memory: 384Mi }
 
 prometheus:
+  # Prometheus UI through Caddy. It has NO login: fine on kind (ports bound to
+  # 127.0.0.1 = only this machine), never expose it like this on a real server.
+  ingress:
+    enabled: true
+    ingressClassName: caddy
+    hosts:
+      - prometheus.localhost
+    paths:
+      - /
+    pathType: Prefix
   prometheusSpec:
-    retention: 7d                       # keep 7 days of metrics
+    externalUrl: https://prometheus.localhost   # links Prometheus generates point here
+    retention: 7d                      # keep 7 days of metrics
     retentionSize: 4GB                  # or less, if the disk fills first
     # Also pick up ServiceMonitors/PodMonitors/rules that do not carry this
     # Helm release's label (for example the ones we add later for NoteFlow).
