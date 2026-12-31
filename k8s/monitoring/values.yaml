@@ -1,0 +1,82 @@
+# Prometheus + Grafana for the kind cluster (helm chart prometheus-community/kube-prometheus-stack 96.13.1).
+#   kubectl create namespace monitoring
+#   kubectl -n monitoring create secret generic grafana-admin \
+#     --from-literal=admin-user=admin --from-literal=admin-password="$(openssl rand -hex 16)"
+#   helm upgrade --install monitoring prometheus-community/kube-prometheus-stack --version 96.13.1 \
+#     -n monitoring -f k8s/monitoring/values.yaml
+# Grafana: https://grafana.localhost   (password: see KUBERNETES / k8s.md monitoring step)
+
+# Alerts are not routed anywhere yet: skip Alertmanager to save memory.
+alertmanager:
+  enabled: false
+
+# On kind these components listen only on 127.0.0.1 inside the node, so
+# Prometheus cannot scrape them: they would always show as DOWN.
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+grafana:
+  # Admin login from the Secret created above (never in Git).
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsTimezone: browser
+  # Keeps dashboards and users you create in the UI across restarts.
+  persistence:
+    enabled: true
+    type: pvc
+    storageClassName: standard
+    size: 2Gi
+  # Reached through the Caddy ingress, like the app (HTTPS, automatic certificate).
+  ingress:
+    enabled: true
+    ingressClassName: caddy
+    hosts:
+      - grafana.localhost
+    path: /
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }
+
+prometheus:
+  prometheusSpec:
+    retention: 7d                       # keep 7 days of metrics
+    retentionSize: 4GB                  # or less, if the disk fills first
+    # Also pick up ServiceMonitors/PodMonitors/rules that do not carry this
+    # Helm release's label (for example the ones we add later for NoteFlow).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: standard
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+    resources:
+      requests: { cpu: 200m, memory: 512Mi }
+      limits: { memory: 1536Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }
